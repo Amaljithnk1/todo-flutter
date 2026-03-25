@@ -23,7 +23,7 @@ A Flutter task management app built for the Flodo AI take-home assignment.
 
 1. **Clone the repository**
    ```bash
-   git clone <your-repo-url>
+   git clone https://github.com/Amaljithnk1/todo-flutter.git
    cd task_app
    ```
 
