@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'screens/home_screen.dart';
+import 'screens/start_gate.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -16,7 +16,7 @@ class TaskApp extends StatelessWidget {
       title: 'Task App ✨',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.theme,
-      home: const HomeScreen(),
+      home: const StartGate(),
     );
   }
 }

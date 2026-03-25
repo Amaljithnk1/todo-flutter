@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/task.dart';
 import '../theme/app_theme.dart';
 
@@ -16,19 +17,33 @@ class TaskFormScreen extends StatefulWidget {
 
 class _TaskFormScreenState extends State<TaskFormScreen> {
   final _formKey = GlobalKey<FormState>();
-  late TextEditingController _titleController;
-  late TextEditingController _descriptionController;
+
+  late final TextEditingController _titleController;
+  late final TextEditingController _descriptionController;
+
   late DateTime _dueDate;
   late TaskStatus _status;
   String? _blockedById;
+
   bool _isLoading = false;
 
-  static const _draftTitleKey = 'draft_title';
-  static const _draftDescKey = 'draft_desc';
+  /// Draft keys are namespaced by either:
+  /// - "new" for task creation
+  /// - task.id for editing drafts
+  String get _draftNamespace => widget.task?.id ?? 'new';
+
+  String _k(String suffix) => 'draft_${_draftNamespace}_$suffix';
+
+  String get _kTitle => _k('title');
+  String get _kDesc => _k('desc');
+  String get _kDue => _k('due'); // ISO string
+  String get _kStatus => _k('status'); // label
+  String get _kBlocked => _k('blocked'); // id or ''
 
   @override
   void initState() {
     super.initState();
+
     _titleController = TextEditingController(text: widget.task?.title ?? '');
     _descriptionController =
         TextEditingController(text: widget.task?.description ?? '');
@@ -36,7 +51,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     _status = widget.task?.status ?? TaskStatus.todo;
     _blockedById = widget.task?.blockedById;
 
-    if (widget.task == null) _loadDraft();
+    // Load drafts for both NEW and EDIT (edit drafts are namespaced by task id)
+    _loadDraft();
 
     _titleController.addListener(_saveDraft);
     _descriptionController.addListener(_saveDraft);
@@ -44,27 +60,50 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
 
   Future<void> _loadDraft() async {
     final prefs = await SharedPreferences.getInstance();
-    final draftTitle = prefs.getString(_draftTitleKey) ?? '';
-    final draftDesc = prefs.getString(_draftDescKey) ?? '';
-    if (draftTitle.isNotEmpty || draftDesc.isNotEmpty) {
-      setState(() {
-        _titleController.text = draftTitle;
-        _descriptionController.text = draftDesc;
-      });
-    }
+
+    final draftTitle = prefs.getString(_kTitle);
+    final draftDesc = prefs.getString(_kDesc);
+    final draftDue = prefs.getString(_kDue);
+    final draftStatus = prefs.getString(_kStatus);
+    final draftBlocked = prefs.getString(_kBlocked);
+
+    if (!mounted) return;
+
+    setState(() {
+      if (draftTitle != null) _titleController.text = draftTitle;
+      if (draftDesc != null) _descriptionController.text = draftDesc;
+
+      if (draftDue != null && draftDue.isNotEmpty) {
+        _dueDate = DateTime.tryParse(draftDue) ?? _dueDate;
+      }
+
+      if (draftStatus != null && draftStatus.isNotEmpty) {
+        _status = TaskStatusX.fromLabel(draftStatus);
+      }
+
+      if (draftBlocked != null) {
+        _blockedById = draftBlocked.isEmpty ? null : draftBlocked;
+      }
+    });
   }
 
   Future<void> _saveDraft() async {
-    if (widget.task != null) return;
+    // Always save drafts (new + edit)
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_draftTitleKey, _titleController.text);
-    await prefs.setString(_draftDescKey, _descriptionController.text);
+    await prefs.setString(_kTitle, _titleController.text);
+    await prefs.setString(_kDesc, _descriptionController.text);
+    await prefs.setString(_kDue, _dueDate.toIso8601String());
+    await prefs.setString(_kStatus, _status.label);
+    await prefs.setString(_kBlocked, _blockedById ?? '');
   }
 
   Future<void> _clearDraft() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_draftTitleKey);
-    await prefs.remove(_draftDescKey);
+    await prefs.remove(_kTitle);
+    await prefs.remove(_kDesc);
+    await prefs.remove(_kDue);
+    await prefs.remove(_kStatus);
+    await prefs.remove(_kBlocked);
   }
 
   Future<void> _pickDate() async {
@@ -86,13 +125,24 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
         );
       },
     );
-    if (picked != null) setState(() => _dueDate = picked);
+
+    if (picked != null) {
+      setState(() => _dueDate = picked);
+      await _saveDraft();
+    }
+  }
+
+  Future<void> _discardDraftAndExit() async {
+    await _clearDraft();
+    if (mounted) Navigator.pop(context);
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+
     setState(() => _isLoading = true);
 
+    // Simulate required 2-second delay (Create & Update)
     await Future.delayed(const Duration(seconds: 2));
 
     final task = Task(
@@ -105,10 +155,10 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     );
 
     await _clearDraft();
-    if (mounted) {
-      setState(() => _isLoading = false);
-      Navigator.pop(context, task);
-    }
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    Navigator.pop(context, task);
   }
 
   @override
@@ -121,9 +171,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.task != null;
-    final otherTasks = widget.allTasks
-        .where((t) => t.id != widget.task?.id)
-        .toList();
+
+    final otherTasks =
+        widget.allTasks.where((t) => t.id != widget.task?.id).toList();
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -138,6 +188,15 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
           isEditing ? '✏️ Edit Task' : '✨ New Task',
           style: Theme.of(context).textTheme.displayMedium,
         ),
+        actions: [
+          // Optional: makes edit-draft behavior understandable
+          IconButton(
+            tooltip: 'Discard',
+            onPressed: _isLoading ? null : _discardDraftAndExit,
+            icon: const Icon(Icons.close_rounded, color: AppTheme.textDark),
+          ),
+          const SizedBox(width: 6),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
@@ -154,8 +213,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   hintText: 'What needs to be done? 📝',
                 ),
                 validator: (v) =>
-                    v == null || v.isEmpty ? 'Please enter a title' : null,
+                    v == null || v.trim().isEmpty ? 'Please enter a title' : null,
               ),
+
               const SizedBox(height: 20),
               _buildLabel('Description'),
               const SizedBox(height: 8),
@@ -166,22 +226,21 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   hintText: 'Add some details... 💭',
                 ),
               ),
+
               const SizedBox(height: 20),
               _buildLabel('Due Date'),
               const SizedBox(height: 8),
               GestureDetector(
-                onTap: _pickDate,
+                onTap: _isLoading ? null : _pickDate,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 20, vertical: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   decoration: BoxDecoration(
                     color: AppTheme.cardWhite,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.calendar_today_rounded,
-                          color: AppTheme.primary),
+                      const Icon(Icons.calendar_today_rounded, color: AppTheme.primary),
                       const SizedBox(width: 12),
                       Text(
                         DateFormat('MMMM d, yyyy').format(_dueDate),
@@ -191,6 +250,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   ),
                 ),
               ),
+
               const SizedBox(height: 20),
               _buildLabel('Status'),
               const SizedBox(height: 8),
@@ -210,10 +270,17 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                         child: Text(s.label),
                       );
                     }).toList(),
-                    onChanged: (v) => setState(() => _status = v!),
+                    onChanged: _isLoading
+                        ? null
+                        : (v) async {
+                            if (v == null) return;
+                            setState(() => _status = v);
+                            await _saveDraft();
+                          },
                   ),
                 ),
               ),
+
               const SizedBox(height: 20),
               _buildLabel('Blocked By (Optional)'),
               const SizedBox(height: 8),
@@ -240,10 +307,16 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                         );
                       }),
                     ],
-                    onChanged: (v) => setState(() => _blockedById = v),
+                    onChanged: _isLoading
+                        ? null
+                        : (v) async {
+                            setState(() => _blockedById = v);
+                            await _saveDraft();
+                          },
                   ),
                 ),
               ),
+
               const SizedBox(height: 40),
               SizedBox(
                 width: double.infinity,

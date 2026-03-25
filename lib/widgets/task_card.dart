@@ -7,6 +7,11 @@ import '../theme/app_theme.dart';
 class TaskCard extends StatelessWidget {
   final Task task;
   final Task? blockingTask;
+  final bool isUpdating;
+
+  /// Search query from HomeScreen. Used to highlight matches in the title.
+  final String highlightQuery;
+
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final Function(TaskStatus) onStatusChange;
@@ -15,6 +20,8 @@ class TaskCard extends StatelessWidget {
     super.key,
     required this.task,
     this.blockingTask,
+    this.isUpdating = false,
+    this.highlightQuery = '',
     required this.onTap,
     required this.onDelete,
     required this.onStatusChange,
@@ -48,7 +55,7 @@ class TaskCard extends StatelessWidget {
         ),
       ],
       child: GestureDetector(
-        onTap: _isBlocked ? null : onTap,
+        onTap: (_isBlocked || isUpdating) ? null : onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
@@ -71,23 +78,11 @@ class TaskCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        task.title,
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                              color: _isBlocked
-                                  ? AppTheme.textMuted
-                                  : AppTheme.textDark,
-                              decoration: task.status == TaskStatus.done
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                      ),
-                    ),
+                    Expanded(child: _buildTitle(context)),
                     _buildStatusChip(),
                     const SizedBox(width: 8),
                     IconButton(
-                      onPressed: onDelete,
+                      onPressed: isUpdating ? null : onDelete,
                       icon: const Icon(Icons.delete_outline_rounded),
                       color: AppTheme.coral,
                       iconSize: 20,
@@ -163,16 +158,119 @@ class TaskCard extends StatelessWidget {
     );
   }
 
+  Widget _buildTitle(BuildContext context) {
+    final baseStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(
+          color: _isBlocked ? AppTheme.textMuted : AppTheme.textDark,
+          decoration:
+              task.status == TaskStatus.done ? TextDecoration.lineThrough : null,
+        );
+
+    if (baseStyle == null) {
+      return Text(task.title);
+    }
+
+    final q = highlightQuery.trim();
+    if (q.isEmpty) {
+      return Text(
+        task.title,
+        style: baseStyle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    final spans = _highlightSpans(
+      source: task.title,
+      query: q,
+      normal: baseStyle,
+      highlight: baseStyle.copyWith(
+        color: AppTheme.textDark,
+        fontWeight: FontWeight.w900,
+        backgroundColor: AppTheme.secondary.withOpacity(0.55),
+        decoration: baseStyle.decoration, // keep line-through if done
+      ),
+    );
+
+    // If no match, just render normal text.
+    if (spans.length == 1 && spans.first.text == task.title) {
+      return Text(
+        task.title,
+        style: baseStyle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  List<TextSpan> _highlightSpans({
+    required String source,
+    required String query,
+    required TextStyle normal,
+    required TextStyle highlight,
+  }) {
+    final srcLower = source.toLowerCase();
+    final qLower = query.toLowerCase();
+
+    int start = 0;
+    final spans = <TextSpan>[];
+
+    while (true) {
+      final index = srcLower.indexOf(qLower, start);
+      if (index < 0) break;
+
+      // non-match before
+      if (index > start) {
+        spans.add(TextSpan(
+          text: source.substring(start, index),
+          style: normal,
+        ));
+      }
+
+      // match
+      final matchEnd = index + query.length;
+      spans.add(TextSpan(
+        text: source.substring(index, matchEnd),
+        style: highlight,
+      ));
+
+      start = matchEnd;
+      if (start >= source.length) break;
+    }
+
+    // trailing non-match
+    if (spans.isEmpty) {
+      return [TextSpan(text: source, style: normal)];
+    }
+    if (start < source.length) {
+      spans.add(TextSpan(
+        text: source.substring(start),
+        style: normal,
+      ));
+    }
+    return spans;
+  }
+
   Widget _buildStatusChip() {
+    final disabled = _isBlocked || isUpdating;
+
     return GestureDetector(
-      onTap: _isBlocked ? null : () {
-        final nextStatus = task.status == TaskStatus.todo
-            ? TaskStatus.inProgress
-            : task.status == TaskStatus.inProgress
-                ? TaskStatus.done
-                : TaskStatus.todo;
-        onStatusChange(nextStatus);
-      },
+      onTap: disabled
+          ? null
+          : () {
+              final nextStatus = task.status == TaskStatus.todo
+                  ? TaskStatus.inProgress
+                  : task.status == TaskStatus.inProgress
+                      ? TaskStatus.done
+                      : TaskStatus.todo;
+
+              onStatusChange(nextStatus);
+            },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
@@ -180,16 +278,20 @@ class TaskCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: _statusColor, width: 1.5),
         ),
-        child: Text(
-          task.status.label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: _statusColor == AppTheme.statusTodo
-                ? AppTheme.textDark
-                : AppTheme.textDark,
-          ),
-        ),
+        child: isUpdating
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Text(
+                task.status.label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textDark,
+                ),
+              ),
       ),
     );
   }

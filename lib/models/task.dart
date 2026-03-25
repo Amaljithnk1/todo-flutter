@@ -2,7 +2,7 @@ import 'package:uuid/uuid.dart';
 
 enum TaskStatus { todo, inProgress, done }
 
-extension TaskStatusExtension on TaskStatus {
+extension TaskStatusX on TaskStatus {
   String get label {
     switch (this) {
       case TaskStatus.todo:
@@ -14,12 +14,13 @@ extension TaskStatusExtension on TaskStatus {
     }
   }
 
-  static TaskStatus fromString(String value) {
+  static TaskStatus fromLabel(String value) {
     switch (value) {
       case 'In Progress':
         return TaskStatus.inProgress;
       case 'Done':
         return TaskStatus.done;
+      case 'To-Do':
       default:
         return TaskStatus.todo;
     }
@@ -27,31 +28,49 @@ extension TaskStatusExtension on TaskStatus {
 }
 
 class Task {
-  final String id;
-  String title;
-  String description;
-  DateTime dueDate;
-  TaskStatus status;
-  String? blockedById;
-  bool isRecurring;
-  String? recurringType;
-  int sortOrder;
+  // Reuse a single Uuid generator (works on web + mobile)
+  static final Uuid _uuid = Uuid();
 
-  Task({
-    String? id,
+  // Internal id (not part of the “exactly four fields” requirement)
+  final String id;
+
+  // Required fields
+  final String title;
+  final String description;
+  final DateTime dueDate;
+  final TaskStatus status;
+
+  // Optional dependency field
+  final String? blockedById;
+
+  const Task._({
+    required this.id,
     required this.title,
     required this.description,
     required this.dueDate,
-    this.status = TaskStatus.todo,
-    this.blockedById,
-    this.isRecurring = false,
-    this.recurringType,
-    this.sortOrder = 0,
-  }) : id = id ?? const Uuid().v4();
+    required this.status,
+    required this.blockedById,
+  });
 
-  bool get isBlocked => blockedById != null;
+  factory Task({
+    String? id,
+    required String title,
+    required String description,
+    required DateTime dueDate,
+    TaskStatus status = TaskStatus.todo,
+    String? blockedById,
+  }) {
+    return Task._(
+      id: id ?? _uuid.v4(), // <-- no const here
+      title: title,
+      description: description,
+      dueDate: dueDate,
+      status: status,
+      blockedById: blockedById,
+    );
+  }
 
-  Map<String, dynamic> toMap() {
+  Map<String, Object?> toMap() {
     return {
       'id': id,
       'title': title,
@@ -59,23 +78,17 @@ class Task {
       'dueDate': dueDate.toIso8601String(),
       'status': status.label,
       'blockedById': blockedById,
-      'isRecurring': isRecurring ? 1 : 0,
-      'recurringType': recurringType,
-      'sortOrder': sortOrder,
     };
   }
 
-  factory Task.fromMap(Map<String, dynamic> map) {
+  factory Task.fromMap(Map<String, Object?> map) {
     return Task(
-      id: map['id'],
-      title: map['title'],
-      description: map['description'],
-      dueDate: DateTime.parse(map['dueDate']),
-      status: TaskStatusExtension.fromString(map['status']),
-      blockedById: map['blockedById'],
-      isRecurring: map['isRecurring'] == 1,
-      recurringType: map['recurringType'],
-      sortOrder: map['sortOrder'] ?? 0,
+      id: map['id'] as String?,
+      title: (map['title'] as String?) ?? '',
+      description: (map['description'] as String?) ?? '',
+      dueDate: DateTime.parse(map['dueDate'] as String),
+      status: TaskStatusX.fromLabel((map['status'] as String?) ?? 'To-Do'),
+      blockedById: map['blockedById'] as String?,
     );
   }
 
@@ -85,9 +98,6 @@ class Task {
     DateTime? dueDate,
     TaskStatus? status,
     String? blockedById,
-    bool? isRecurring,
-    String? recurringType,
-    int? sortOrder,
     bool clearBlockedBy = false,
   }) {
     return Task(
@@ -97,9 +107,6 @@ class Task {
       dueDate: dueDate ?? this.dueDate,
       status: status ?? this.status,
       blockedById: clearBlockedBy ? null : (blockedById ?? this.blockedById),
-      isRecurring: isRecurring ?? this.isRecurring,
-      recurringType: recurringType ?? this.recurringType,
-      sortOrder: sortOrder ?? this.sortOrder,
     );
   }
 }

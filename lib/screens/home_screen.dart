@@ -1,9 +1,11 @@
+// lib/screens/home_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+
 import '../database/database_helper.dart';
 import '../models/task.dart';
 import '../theme/app_theme.dart';
-import '../widgets/girl_animation.dart';
+import '../widgets/mascot.dart';
 import '../widgets/task_card.dart';
 import 'task_form_screen.dart';
 
@@ -17,13 +19,20 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   List<Task> _tasks = [];
   List<Task> _filtered = [];
+
   String _searchQuery = '';
   TaskStatus? _statusFilter;
+
   bool _isLoading = true;
+
+  // Mascot + celebration
   bool _celebratingDone = false;
 
   // Debounce
   DateTime? _lastSearchTime;
+
+  // Prevent double-tap updates on status chip + show loading state per card
+  final Set<String> _statusUpdatingIds = {};
 
   @override
   void initState() {
@@ -33,9 +42,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadTasks() async {
     final tasks = await DatabaseHelper.instance.getAllTasks();
+    if (!mounted) return;
     setState(() {
       _tasks = tasks;
-      _filtered = tasks;
       _isLoading = false;
     });
     _applyFilters();
@@ -56,21 +65,51 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onSearchChanged(String query) {
     _lastSearchTime = DateTime.now();
     final capturedTime = _lastSearchTime;
+
     Future.delayed(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
       if (_lastSearchTime == capturedTime) {
-        setState(() => _searchQuery = query);
+        setState(() => _searchQuery = query.trim());
         _applyFilters();
       }
     });
   }
 
   Task? _getBlockingTask(Task task) {
-    if (task.blockedById == null) return null;
+    final id = task.blockedById;
+    if (id == null) return null;
     try {
-      return _tasks.firstWhere((t) => t.id == task.blockedById);
+      return _tasks.firstWhere((t) => t.id == id);
     } catch (_) {
       return null;
     }
+  }
+
+  int get _blockedCount {
+    int count = 0;
+    for (final t in _tasks) {
+      final blocker = _getBlockingTask(t);
+      if (blocker != null && blocker.status != TaskStatus.done) count++;
+    }
+    return count;
+  }
+
+  MascotMood get _mascotMood {
+    if (_celebratingDone) return MascotMood.celebrate;
+    if (_blockedCount > 0) return MascotMood.worried;
+    return MascotMood.welcome;
+  }
+
+  String _mascotMessage({
+    required int completed,
+    required int total,
+    required int blocked,
+  }) {
+    if (_celebratingDone) return 'Nice! Task completed!';
+    if (blocked > 0) return '$blocked task(s) blocked';
+    if (total == 0) return 'Create your first task ✨';
+    if (completed == total) return 'All done for today!';
+    return 'Let’s get things done!';
   }
 
   Future<void> _deleteTask(String id) async {
@@ -79,14 +118,33 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _updateStatus(Task task, TaskStatus newStatus) async {
-    final updated = task.copyWith(status: newStatus);
-    await DatabaseHelper.instance.updateTask(updated);
-    if (newStatus == TaskStatus.done) {
-      setState(() => _celebratingDone = true);
-      await Future.delayed(const Duration(seconds: 3));
-      setState(() => _celebratingDone = false);
+    // prevent spamming updates
+    if (_statusUpdatingIds.contains(task.id)) return;
+
+    setState(() => _statusUpdatingIds.add(task.id));
+
+    try {
+      // simulate 2s delay on ALL updates (per assignment)
+      await Future.delayed(const Duration(seconds: 2));
+
+      final updated = task.copyWith(status: newStatus);
+      await DatabaseHelper.instance.updateTask(updated);
+
+      if (!mounted) return;
+
+      if (newStatus == TaskStatus.done) {
+        setState(() => _celebratingDone = true);
+        await Future.delayed(const Duration(milliseconds: 1600));
+        if (!mounted) return;
+        setState(() => _celebratingDone = false);
+      }
+
+      await _loadTasks();
+    } finally {
+      if (mounted) {
+        setState(() => _statusUpdatingIds.remove(task.id));
+      }
     }
-    await _loadTasks();
   }
 
   Future<void> _navigateToForm({Task? task}) async {
@@ -111,6 +169,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (result != null) {
+      // create/update is handled here; TaskForm already simulates 2s
       if (task != null) {
         await DatabaseHelper.instance.updateTask(result);
       } else {
@@ -122,19 +181,29 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final completedCount = _tasks.where((t) => t.status == TaskStatus.done).length;
+    final completedCount =
+        _tasks.where((t) => t.status == TaskStatus.done).length;
     final totalCount = _tasks.length;
+    final blockedCount = _blockedCount;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
         child: Column(
           children: [
-            _buildHeader(completedCount, totalCount),
+            _buildHeader(
+              completed: completedCount,
+              total: totalCount,
+              blocked: blockedCount,
+            ),
             _buildSearchAndFilter(),
             Expanded(
               child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: AppTheme.primary))
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: AppTheme.primary,
+                      ),
+                    )
                   : _filtered.isEmpty
                       ? _buildEmptyState()
                       : _buildTaskList(),
@@ -157,7 +226,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildHeader(int completed, int total) {
+  Widget _buildHeader({
+    required int completed,
+    required int total,
+    required int blocked,
+  }) {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       child: Row(
@@ -190,7 +263,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           value: total == 0 ? 0 : completed / total,
                           backgroundColor: AppTheme.primary.withOpacity(0.2),
                           valueColor: const AlwaysStoppedAnimation<Color>(
-                              AppTheme.accent),
+                            AppTheme.accent,
+                          ),
                           minHeight: 8,
                         ),
                       ),
@@ -199,10 +273,29 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
-          GirlAnimation(
-            animationState: _celebratingDone
-                ? 'Game_Finish'
-                : 'Girl_Waving_Looping',
+
+          // Mascot + bubble (state-driven)
+          Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Mascot(
+                mood: _mascotMood,
+                showConfetti: _celebratingDone,
+                size: 160,
+              ),
+              Positioned(
+                top: -6,
+                left: -56,
+                child: SpeechBubble(
+                  text: _mascotMessage(
+                    completed: completed,
+                    total: total,
+                    blocked: blocked,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -218,7 +311,8 @@ class _HomeScreenState extends State<HomeScreen> {
             onChanged: _onSearchChanged,
             decoration: InputDecoration(
               hintText: 'Search tasks... 🔍',
-              prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.primary),
+              prefixIcon:
+                  const Icon(Icons.search_rounded, color: AppTheme.primary),
               filled: true,
               fillColor: AppTheme.cardWhite,
               border: OutlineInputBorder(
@@ -234,10 +328,12 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 _buildFilterChip('All', null),
                 const SizedBox(width: 8),
-                ...TaskStatus.values.map((s) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: _buildFilterChip(s.label, s),
-                    )),
+                ...TaskStatus.values.map(
+                  (s) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _buildFilterChip(s.label, s),
+                  ),
+                ),
               ],
             ),
           ),
@@ -288,9 +384,12 @@ class _HomeScreenState extends State<HomeScreen> {
       itemBuilder: (context, index) {
         final task = _filtered[index];
         final blockingTask = _getBlockingTask(task);
+
         return TaskCard(
           task: task,
           blockingTask: blockingTask,
+          isUpdating: _statusUpdatingIds.contains(task.id),
+          highlightQuery: _searchQuery, // <-- ONLY change for highlight stretch goal
           onTap: () => _navigateToForm(task: task),
           onDelete: () => _deleteTask(task.id),
           onStatusChange: (status) => _updateStatus(task, status),
@@ -304,7 +403,11 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.task_alt_rounded, size: 64, color: AppTheme.primary),
+          const Icon(
+            Icons.task_alt_rounded,
+            size: 64,
+            color: AppTheme.primary,
+          ),
           const SizedBox(height: 16),
           Text(
             _searchQuery.isNotEmpty || _statusFilter != null
