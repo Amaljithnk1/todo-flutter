@@ -26,7 +26,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/animations/girl.riv
     - assets/mascot/wave.png
     - assets/mascot/worried.png
     - assets/mascot/jump.png
